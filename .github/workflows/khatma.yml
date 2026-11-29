@@ -1,0 +1,42 @@
+name: ختمة
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # يصحى كل 5 دقائق (GitHub ساعات بيتأخر شوية)
+  workflow_dispatch:         # تشغيل يدوي من زرار Run workflow
+
+# عشان مفيش تشغيلين في نفس الوقت ينشروا نفس الورد مرتين
+concurrency:
+  group: khatma
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install requests
+
+      - name: نشر الورد
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+          PAGE_URL: ${{ vars.PAGE_URL }}
+        run: python bot.py
+
+      - name: حفظ الحالة
+        if: always()
+        run: |
+          git config user.name "khatma-bot"
+          git config user.email "khatma-bot@users.noreply.github.com"
+          git add state.json
+          git diff --cached --quiet || (git commit -m "تحديث الحالة" && git push)
