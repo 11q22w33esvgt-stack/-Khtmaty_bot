@@ -24,12 +24,14 @@
     "2026-12-02": [
       "Fajr",
       "Dhuhr",
-      "Asr"
+      "Asr",
+      "Maghrib"
     ]
   },
   "partial": {
     "2026-12-02": {
-      "Asr": 1
+      "Asr": 1,
+      "Maghrib": 1
     }
   }
 }
