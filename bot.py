@@ -27,6 +27,7 @@ TZ = ZoneInfo("Africa/Cairo")
 CITY, COUNTRY = "Cairo", "Egypt"
 CALC_METHOD = 5          # الهيئة المصرية العامة للمساحة
 DELAY_MIN = 5            # النشر بعد الأذان بكام دقيقة
+CHUNK = 5                # عدد الصور في الألبوم الواحد
 
 # مصدر صور الصفحات: لو فولدر pages/ فيه الصور (001.png ... 604.png) هياخد منه،
 # وإلا هينزّلها من الرابط ده ({n} = رقم الصفحة).
@@ -123,39 +124,65 @@ def get_page_image(n: int) -> bytes:
     local = PAGES_DIR / f"{n:03d}.png"
     if local.exists():
         return local.read_bytes()
-    r = requests.get(PAGE_URL.format(n=n), timeout=60)
-    r.raise_for_status()
-    return r.content
+    last = None
+    for attempt in range(3):
+        try:
+            r = requests.get(PAGE_URL.format(n=n), timeout=60)
+            r.raise_for_status()
+            return r.content
+        except Exception as e:
+            last = e
+            print(f"تنزيل صفحة {n} محاولة {attempt + 1} فشلت: {e}")
+            time.sleep(3)
+    raise RuntimeError(f"مقدرتش أنزّل صفحة {n}: {last}")
 
 
-def tg(method: str, **kwargs):
-    r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/{method}",
-                      timeout=120, **kwargs)
-    data = r.json()
-    if not data.get("ok"):
-        raise RuntimeError(f"تيليجرام رفض: {data}")
-    return data
+def tg(method: str, retries: int = 4, **kwargs):
+    for attempt in range(retries):
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/{method}",
+                              timeout=(30, 180), **kwargs)
+            data = r.json()
+            if data.get("ok"):
+                return data
+            if data.get("error_code") == 429:
+                wait = data.get("parameters", {}).get("retry_after", 5)
+                print(f"تيليجرام طلب ننتظر {wait} ثانية")
+                time.sleep(wait + 1)
+                continue
+            raise RuntimeError(f"تيليجرام رفض: {data}")
+        except (requests.ConnectionError, requests.Timeout) as e:
+            print(f"محاولة {attempt + 1} فشلت: {e}")
+            time.sleep(5 * (attempt + 1))
+    raise RuntimeError("تيليجرام مردش بعد كذا محاولة")
 
 
-def post_pages(pages: list[int], caption: str):
-    # تيليجرام بيسمح بـ 10 صور كحد أقصى في الألبوم الواحد
-    for i in range(0, len(pages), 10):
-        chunk = pages[i:i + 10]
+def post_pages(pages: list[int], caption: str, skip: int = 0, on_chunk=None):
+    chunks = [pages[i:i + CHUNK] for i in range(0, len(pages), CHUNK)]
+    for n, chunk in enumerate(chunks):
+        if n < skip:          # الألبوم ده اتنشر قبل كده
+            continue
         files, media = {}, []
         for idx, p in enumerate(chunk):
             name = f"p{p}"
             files[name] = (f"{p}.png", get_page_image(p), "image/png")
             item = {"type": "photo", "media": f"attach://{name}"}
-            if i == 0 and idx == 0:
+            if n == 0 and idx == 0:
                 item["caption"] = caption
             media.append(item)
         if len(media) == 1:
-            tg("sendPhoto", data={"chat_id": CHANNEL_ID, "caption": caption},
-               files={"photo": files[f"p{chunk[0]}"]})
+            data = {"chat_id": CHANNEL_ID}
+            if n == 0:
+                data["caption"] = caption
+            tg("sendPhoto", data=data, files={"photo": files[f"p{chunk[0]}"]})
         else:
             tg("sendMediaGroup",
-               data={"chat_id": CHANNEL_ID, "media": json.dumps(media, ensure_ascii=False)},
+               data={"chat_id": CHANNEL_ID,
+                     "media": json.dumps(media, ensure_ascii=False)},
                files=files)
+        if on_chunk:
+            on_chunk(n + 1)
+        time.sleep(2)
 
 
 # ───────────── الحالة ─────────────
@@ -169,6 +196,8 @@ def save_state(state: dict):
     # نحتفظ بآخر 7 أيام بس عشان الملف ميكبرش
     keys = sorted(state["posted"])[-7:]
     state["posted"] = {k: state["posted"][k] for k in keys}
+    state["partial"] = {k: v for k, v in state.get("partial", {}).items()
+                        if k in state["posted"]}
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2),
                           encoding="utf-8")
 
@@ -191,6 +220,7 @@ def run(now: datetime | None = None):
 
     state = load_state()
     done = state["posted"].setdefault(today, [])
+    progress = state.setdefault("partial", {}).setdefault(today, {})
     juz_label = " و".join(JUZ_NAMES[j - 1] for j in juz_today)
 
     for (key, ar_name), portion in zip(PRAYERS, portions):
@@ -202,7 +232,11 @@ def run(now: datetime | None = None):
                    f"الجزء {juz_label}\n"
                    f"الصفحات {portion[0]} – {portion[-1]}")
         print(f"بنشر ورد {ar_name}: صفحات {portion[0]}-{portion[-1]}")
-        post_pages(portion, caption)
+        post_pages(
+            portion, caption,
+            skip=progress.get(key, 0),
+            on_chunk=lambda c, k=key: (progress.__setitem__(k, c), save_state(state)),
+        )
         done.append(key)
         save_state(state)   # نحفظ بعد كل نشرة عشان لو حصل خطأ منكررش
 
