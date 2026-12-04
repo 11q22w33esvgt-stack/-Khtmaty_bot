@@ -39,7 +39,8 @@
       "Fajr",
       "Dhuhr",
       "Asr",
-      "Maghrib"
+      "Maghrib",
+      "Isha"
     ]
   },
   "partial": {
@@ -59,7 +60,8 @@
       "Fajr": 1,
       "Dhuhr": 1,
       "Asr": 1,
-      "Maghrib": 1
+      "Maghrib": 1,
+      "Isha": 1
     }
   }
 }
