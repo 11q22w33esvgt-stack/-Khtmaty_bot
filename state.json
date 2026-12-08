@@ -45,7 +45,8 @@
     "2026-12-08": [
       "Fajr",
       "Dhuhr",
-      "Asr"
+      "Asr",
+      "Maghrib"
     ]
   },
   "partial": {
@@ -92,7 +93,8 @@
     "2026-12-08": {
       "Fajr": 1,
       "Dhuhr": 1,
-      "Asr": 1
+      "Asr": 1,
+      "Maghrib": 1
     }
   }
 }
